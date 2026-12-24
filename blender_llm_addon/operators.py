@@ -4,11 +4,13 @@ Network requests run in a worker; Blender operations stay on the main thread.
 Author: Suryansh (https://github.com/suryansh00001)
 """
 
+import re
 import threading
 import traceback
 from queue import Empty, Queue
 
 import bpy
+from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator
 from . import llm_client, executor, config
 
@@ -52,6 +54,7 @@ class LLM_OT_SendPrompt(Operator):
     bl_description = "Generate code in the background; Escape discards the request"
     bl_options = {'REGISTER', 'UNDO'}
 
+    quick_prompt: StringProperty(default="", options={'HIDDEN', 'SKIP_SAVE'})
     _timer = None
 
     def cancel(self, context):
@@ -106,7 +109,7 @@ class LLM_OT_SendPrompt(Operator):
             return {'CANCELLED'}
 
         scene = context.scene
-        prompt = scene.llm_prompt.strip()
+        prompt = (self.quick_prompt or scene.llm_prompt).strip()
         if not prompt:
             self.report({'WARNING'}, "Please enter a prompt")
             return {'CANCELLED'}
@@ -165,6 +168,32 @@ class LLM_OT_ExecuteCode(Operator):
         return _execute_code(self, context, code)
 
 
+class LLM_OT_DeleteAllObjects(Operator):
+    """Delete objects in the current scene without purging other data"""
+    bl_idname = "llm.delete_all_objects"
+    bl_label = "Delete all objects"
+    bl_description = "Delete current-scene objects locally; shared objects prevent deletion"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        if _active_operator is not None:
+            self.report({'WARNING'}, "Wait for the current request or cancel it first")
+            return {'CANCELLED'}
+        code = (
+            "import bpy\n"
+            "objects = list(bpy.context.scene.objects)\n"
+            "if any(len(obj.users_scene) > 1 for obj in objects):\n"
+            "    raise RuntimeError('Objects shared with other scenes cannot be deleted')\n"
+            "for obj in objects:\n"
+            "    bpy.data.objects.remove(obj, do_unlink=True)\n"
+        )
+        context.scene.llm_response = code
+        if context.scene.llm_show_code:
+            self.report({'INFO'}, "Deletion code ready. Review it and click Execute.")
+            return {'FINISHED'}
+        return _execute_code(self, context, code)
+
+
 class LLM_OT_ClearPrompt(Operator):
     bl_idname = "llm.clear_prompt"
     bl_label = "Clear"
@@ -188,15 +217,64 @@ class LLM_OT_ClearResponse(Operator):
 class LLM_OT_CopyCode(Operator):
     bl_idname = "llm.copy_code"
     bl_label = "Copy Code"
+    bl_description = "Copy code as plain text or as a Markdown code block"
     bl_options = {'INTERNAL'}
+
+    for_chat: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
         code = context.scene.llm_response
         if not code:
             self.report({'WARNING'}, "No code to copy")
             return {'CANCELLED'}
+        if self.for_chat:
+            longest = max((len(match.group()) for match in re.finditer(r"`+", code)), default=0)
+            fence = "`" * max(3, longest + 1)
+            separator = "" if code.endswith("\n") else "\n"
+            code = f"{fence}python\n{code}{separator}{fence}"
         context.window_manager.clipboard = code
-        self.report({'INFO'}, "Code copied to clipboard")
+        self.report({'INFO'}, "Code copied for chat" if self.for_chat else "Code copied to clipboard")
+        return {'FINISHED'}
+
+
+class LLM_OT_OpenResponse(Operator):
+    """Open a copy of the latest response in a separate Text Editor window"""
+    bl_idname = "llm.open_response"
+    bl_label = "Open Full Response"
+    bl_description = "Open a copy of the latest response in a separate Text Editor window"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        code = context.scene.llm_response
+        if not code:
+            self.report({'WARNING'}, "No response to open")
+            return {'CANCELLED'}
+        if context.area is None or context.window is None:
+            self.report({'ERROR'}, "Open the response from a Blender window")
+            return {'CANCELLED'}
+
+        original_screen = context.window.screen
+        windows_before = list(context.window_manager.windows)
+        try:
+            result = bpy.ops.wm.window_new('INVOKE_DEFAULT')
+        except RuntimeError as error:
+            self.report({'ERROR'}, f"Could not open response window: {error}")
+            return {'CANCELLED'}
+        new_windows = [window for window in context.window_manager.windows
+                       if window not in windows_before]
+        if 'FINISHED' not in result or len(new_windows) != 1:
+            self.report({'ERROR'}, "Could not open a separate response window")
+            return {'CANCELLED'}
+        screen = new_windows[0].screen
+        if screen is None or screen == original_screen or not screen.areas:
+            self.report({'ERROR'}, "Could not find a separate editor for the response")
+            return {'CANCELLED'}
+
+        text = bpy.data.texts.new("LLM Response")
+        text.write(code)
+        area = screen.areas[0]
+        area.type = 'TEXT_EDITOR'
+        area.spaces.active.text = text
         return {'FINISHED'}
 
 
@@ -217,9 +295,11 @@ class LLM_OT_TestConfig(Operator):
 classes = (
     LLM_OT_SendPrompt,
     LLM_OT_ExecuteCode,
+    LLM_OT_DeleteAllObjects,
     LLM_OT_ClearPrompt,
     LLM_OT_ClearResponse,
     LLM_OT_CopyCode,
+    LLM_OT_OpenResponse,
     LLM_OT_TestConfig,
 )
 

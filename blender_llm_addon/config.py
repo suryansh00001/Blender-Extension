@@ -108,8 +108,7 @@ def get_api_key(provider: str) -> Optional[str]:
     # Try to get from Blender preferences first
     try:
         import bpy
-        # The addon is installed as 'addon' folder
-        addon_prefs = bpy.context.preferences.addons.get('addon')
+        addon_prefs = bpy.context.preferences.addons.get(__package__)
         if addon_prefs and hasattr(addon_prefs, 'preferences'):
             prefs = addon_prefs.preferences
             if provider == APIProvider.OPENAI:
@@ -163,7 +162,7 @@ def get_model_name(provider: str) -> str:
     # Try Blender preferences first
     try:
         import bpy
-        addon_prefs = bpy.context.preferences.addons.get('addon')
+        addon_prefs = bpy.context.preferences.addons.get(__package__)
         if addon_prefs and hasattr(addon_prefs, 'preferences'):
             prefs = addon_prefs.preferences
             if provider == APIProvider.OPENAI:
@@ -216,7 +215,7 @@ def get_api_endpoint(provider: str) -> Optional[str]:
         # Try Blender preferences first
         try:
             import bpy
-            addon_prefs = bpy.context.preferences.addons.get('addon')
+            addon_prefs = bpy.context.preferences.addons.get(__package__)
             if addon_prefs and hasattr(addon_prefs, 'preferences'):
                 endpoint = addon_prefs.preferences.custom_api_endpoint
                 if endpoint and endpoint.strip():

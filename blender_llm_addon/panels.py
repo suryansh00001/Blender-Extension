@@ -4,7 +4,7 @@ Provides user interface in the 3D View sidebar.
 Author: Suryansh (https://github.com/suryansh00001)"""
 
 import bpy
-from bpy.types import Panel
+from bpy.types import Operator, Panel
 
 
 # ============================================================================
@@ -36,6 +36,7 @@ class LLM_PT_MainPanel(Panel):
                 # Test config button
         row = box.row()
         row.operator("llm.test_config", text="Test Configuration", icon='INFO')
+        row.operator("screen.userpref_show", text="Preferences", icon='PREFERENCES')
                 # Show code toggle
         box.prop(scene, "llm_show_code", text="Preview Code Before Execution")
         
@@ -57,10 +58,11 @@ class LLM_PT_MainPanel(Panel):
         row.scale_y = 1.5
         
         # Main action button
-        if scene.llm_show_code and scene.llm_response:
-            row.operator("llm.execute_code", text="Execute Code", icon='PLAY')
+        if scene.llm_show_code:
+            op = row.operator("llm.send_prompt", text="Generate Code", icon='PLAY')
         else:
-            row.operator("llm.send_prompt", text="Generate & Execute", icon='PLAY')
+            op = row.operator("llm.send_prompt", text="Generate & Execute", icon='PLAY')
+        op.quick_prompt = ""
         
         # Clear button
         row.operator("llm.clear_prompt", text="", icon='X')
@@ -69,10 +71,12 @@ class LLM_PT_MainPanel(Panel):
         layout.separator()
         self._draw_quick_actions(layout)
         
-        # Generated code section (if show_code is enabled)
-        if scene.llm_show_code:
-            layout.separator()
-            self._draw_code_preview(layout, scene)
+        # Generated code remains visible even when automatically executed.
+        layout.separator()
+        self._draw_code_preview(layout, scene)
+
+        layout.separator()
+        layout.operator("llm.show_help", text="Help & Examples", icon='HELP')
 
 
     def _draw_quick_actions(self, layout):
@@ -84,17 +88,18 @@ class LLM_PT_MainPanel(Panel):
         col.scale_y = 0.9
         
         examples = [
-            ("Create a blue cube at origin", "Add a blue metallic cube"),
-            ("Delete all objects", "Clear the scene"),
-            ("Add camera looking at origin", "Set up default camera"),
+            "Create a blue cube at origin",
+            "Delete all objects",
+            "Add camera looking at origin",
         ]
         
-        for i, (example, tooltip) in enumerate(examples):
+        for example in examples:
             row = col.row(align=True)
-            op = row.operator("llm.send_prompt", text=example, icon='DOT')
-            # Pre-fill the prompt when clicked
-            # Note: This requires a separate operator to set the text
-            # For simplicity, we'll just show the examples
+            if example == "Delete all objects":
+                row.operator("llm.delete_all_objects", text=example, icon='DOT')
+            else:
+                op = row.operator("llm.send_prompt", text=example, icon='DOT')
+                op.quick_prompt = example
 
 
     def _draw_code_preview(self, layout, scene):
@@ -122,53 +127,46 @@ class LLM_PT_MainPanel(Panel):
             
             # Action buttons
             row = box.row(align=True)
-            row.operator("llm.execute_code", text="Execute", icon='PLAY')
-            row.operator("llm.copy_code", text="Copy", icon='COPYDOWN')
+            if scene.llm_show_code:
+                row.operator("llm.execute_code", text="Execute", icon='PLAY')
+            op = row.operator("llm.copy_code", text="Copy", icon='COPYDOWN')
+            op.for_chat = False
             row.operator("llm.clear_response", text="Clear", icon='X')
+            op = box.operator("llm.copy_code", text="Copy for Chat", icon='COPYDOWN')
+            op.for_chat = True
+            box.operator("llm.open_response", text="Open Full Response", icon='TEXT')
         else:
             box.label(text="No code generated yet", icon='INFO')
 
 
 # ============================================================================
-# Settings Panel
+# Help dialog
 # ============================================================================
 
-class LLM_PT_SettingsPanel(Panel):
-    """Advanced settings panel for LLM Assistant"""
-    bl_label = "Advanced Settings"
-    bl_idname = "LLM_PT_settings_panel"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = 'LLM'
-    bl_options = {'DEFAULT_CLOSED'}  # Collapsed by default
-    
+class LLM_OT_ShowHelp(Operator):
+    """Show help, examples, and environment-variable configuration"""
+    bl_idname = "llm.show_help"
+    bl_label = "Help & Examples"
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=900)
+
+    def execute(self, context):
+        return {'FINISHED'}
+
     def draw(self, context):
         layout = self.layout
-        scene = context.scene
-        
-        # Link to preferences
-        box = layout.box()
-        box.label(text="API Configuration:", icon='PREFERENCES')
-        col = box.column(align=True)
-        col.label(text="Configure API keys in:")
-        col.label(text="Edit → Preferences → Add-ons")
-        col.label(text="Search: 'LLM Assistant'")
-        row = box.row()
-        row.scale_y = 1.5
-        row.operator("screen.userpref_show", text="Open Preferences", icon='PREFERENCES')
-        
-        layout.separator()
-        
-        # Information box
-        box = layout.box()
+        columns = layout.row(align=True)
+        settings = columns.column()
+        help_column = columns.column()
+        safety = columns.column()
+
+        box = settings.box()
         box.label(text="Alternative: Environment Variables", icon='SETTINGS')
-        
-        # Get current provider
-        provider = scene.llm_api_provider
-        
+
+        provider = context.scene.llm_api_provider
         col = box.column(align=True)
-        col.scale_y = 0.8
-        
         if provider == 'OPENAI':
             col.label(text="Required: OPENAI_API_KEY")
             col.label(text="Optional: OPENAI_MODEL")
@@ -181,54 +179,28 @@ class LLM_PT_SettingsPanel(Panel):
         elif provider == 'CUSTOM':
             col.label(text="Required: CUSTOM_API_KEY")
             col.label(text="Required: CUSTOM_API_ENDPOINT")
-        
-        # Additional settings info
+
         box.separator()
         col = box.column(align=True)
-        col.scale_y = 0.7
         col.label(text="Other variables:")
-        col.label(text="• LLM_TEMPERATURE (0.0-1.0)")
-        col.label(text="• LLM_MAX_TOKENS (int)")
-        col.label(text="• LLM_TIMEOUT (seconds)")
-        col.label(text="• LLM_DEBUG (true/false)")
-        
-        # Restart note
-        layout.separator()
-        box = layout.box()
-        box.label(text="⚠ Restart Blender after", icon='ERROR')
-        box.label(text="  setting environment variables")
+        col.label(text="LLM_TEMPERATURE (0.0-1.0)")
+        col.label(text="LLM_MAX_TOKENS (int)")
+        col.label(text="LLM_TIMEOUT (seconds)")
+        col.label(text="LLM_DEBUG (true/false)")
+        box.label(text="Restart Blender after setting", icon='ERROR')
+        box.label(text="environment variables")
 
-
-# ============================================================================
-# Help Panel
-# ============================================================================
-
-class LLM_PT_HelpPanel(Panel):
-    """Help and examples panel"""
-    bl_label = "Help & Examples"
-    bl_idname = "LLM_PT_help_panel"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = 'LLM'
-    bl_options = {'DEFAULT_CLOSED'}  # Collapsed by default
-    
-    def draw(self, context):
-        layout = self.layout
-        
-        # Usage tips
-        box = layout.box()
+        box = help_column.box()
         box.label(text="Usage Tips:", icon='HELP')
         
         col = box.column(align=True)
-        col.scale_y = 0.8
-        col.label(text="• Use natural language commands")
-        col.label(text="• Be specific about properties")
-        col.label(text="• Enable 'Preview Code' for safety")
-        col.label(text="• Check console for errors")
+        col.label(text="Use natural language commands")
+        col.label(text="Be specific about properties")
+        col.label(text="Enable 'Preview Code' for safety")
+        col.label(text="Check console for errors")
         
         # Example prompts
-        layout.separator()
-        box = layout.box()
+        box = help_column.box()
         box.label(text="Example Prompts:", icon='COMMUNITY')
         
         examples = [
@@ -243,22 +215,19 @@ class LLM_PT_HelpPanel(Panel):
         ]
         
         col = box.column(align=True)
-        col.scale_y = 0.8
         for example in examples:
-            col.label(text=f"• {example}")
+            col.label(text=example)
         
         # Safety notes
-        layout.separator()
-        box = layout.box()
+        box = safety.box()
         box.label(text="Safety Notes:", icon='ERROR')
         
         col = box.column(align=True)
-        col.scale_y = 0.8
-        col.label(text="✓ AI-generated code is validated")
-        col.label(text="✓ File/network access blocked")
-        col.label(text="✓ Only Blender operations allowed")
-        col.label(text="⚠ Always review code in preview mode")
-        col.label(text="⚠ Save your work before use")
+        col.label(text="AI-generated code is validated")
+        col.label(text="File/network access blocked")
+        col.label(text="Only Blender operations allowed")
+        col.label(text="Review code in preview mode")
+        col.label(text="Save your work before use")
 
 
 # ============================================================================
@@ -266,9 +235,8 @@ class LLM_PT_HelpPanel(Panel):
 # ============================================================================
 
 classes = (
+    LLM_OT_ShowHelp,
     LLM_PT_MainPanel,
-    LLM_PT_SettingsPanel,
-    LLM_PT_HelpPanel,
 )
 
 

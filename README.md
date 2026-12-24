@@ -104,6 +104,10 @@ Or download `blender_llm_addon.zip` from releases.
 5. Expand addon → Paste your API key
 6. Done!
 
+If upgrading from an installation named `addon`, disable and remove the old
+installation, then enable `blender_llm_addon` and re-enter its API settings.
+Blender stores preferences separately for each addon package name.
+
 ---
 
 ## Quick Start
@@ -114,6 +118,27 @@ Or download `blender_llm_addon.zip` from releases.
 **Step 4:** Type: "Create a red cube"  
 **Step 5:** Click "Generate & Execute"  
 **Step 6:** ✨ Magic!
+
+Select **Help & Examples** to open usage tips and environment-variable
+configuration in a separate dialog. API preferences remain available from the
+main panel.
+
+Quick Actions preserve your typed prompt and use the same preview setting as
+the main action. **Delete all objects** uses local code instead of an LLM: it
+deletes objects in the current scene without purging orphaned data, and stops
+without deleting anything if any objects are shared with other scenes. The code
+is shown in the response area; the other actions send their examples to the LLM.
+
+The latest generated code appears in the LLM sidebar whether or not preview mode
+is enabled. Select **Open Full Response** to open a complete copy in a separate
+Text Editor window, leaving your current workspace unchanged. Each opening
+creates a separate text block. Edits there do not change the code used by the
+addon's **Execute** or **Copy** buttons. Enable **Preview Code Before Execution**
+to review the response before running it.
+
+Use **Copy** to paste plain Python into an editor. Use **Copy for Chat** when
+sharing in a Markdown-aware chat; it adds a code fence so comments and
+indentation remain visible.
 
 ---
 
@@ -206,7 +231,7 @@ This addon is designed with security-first principles:
 
 **API Keys:** Store in Blender preferences or environment variables  
 **Preview Mode:** Review code before execution  
-**Models:** Configurable in `addon/config.py`
+**Models:** Configurable in `blender_llm_addon/config.py`
 
 **Environment Variables (optional):**
 ```bash
@@ -218,7 +243,7 @@ export ANTHROPIC_API_KEY="sk-ant-your-key"
 ### Project Structure
 
 ```
-addon/
+blender_llm_addon/
 ├── __init__.py          # Registration & preferences
 ├── operators.py         # User actions
 ├── panels.py            # UI interface

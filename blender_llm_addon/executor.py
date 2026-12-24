@@ -205,7 +205,9 @@ def _analyze_ast(tree: ast.AST, code: str) -> None:
                     # Potentially unsafe context (os.path.remove, etc.) - block it
                     raise CodeValidationError(
                         f"Blocked attribute access '{attr_name}' at line {node.lineno} "
-                        f"(only allowed in Blender API contexts like bpy.data.*.remove)"
+                        f"(use an explicit Blender API path, such as "
+                        f"bpy.data.objects.remove(obj, do_unlink=True); "
+                        f"aliases and indexed receivers are not supported)"
                     )
             elif attr_name in dangerous_attrs:
                 raise CodeValidationError(

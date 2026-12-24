@@ -15,6 +15,8 @@ CODE REQUIREMENTS:
 - Use bpy.context for current context access
 - Use bpy.data for direct data access
 - Prefer bpy.ops for high-level operations
+- Call .remove() using an explicit bpy.data path, not an alias or indexed receiver
+- For object deletion, use bpy.data.objects.remove(obj, do_unlink=True)
 
 COMMON PATTERNS:
 # Create objects
@@ -37,7 +39,7 @@ obj.data.materials.append(mat)
 
 # Delete objects
 bpy.ops.object.delete()  # Deletes selected
-bpy.data.objects.remove(obj)  # Removes specific object
+bpy.data.objects.remove(obj, do_unlink=True)  # Removes specific object
 
 # Modifiers
 mod = obj.modifiers.new(name="Subsurf", type='SUBSURF')
