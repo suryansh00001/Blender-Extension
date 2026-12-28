@@ -91,7 +91,7 @@ def validate_code(code: str) -> None:
     # Analyze AST for unsafe operations
     _analyze_ast(tree, code)
     
-    if config.DEBUG_MODE:
+    if config.get_debug():
         print(f"[DEBUG] Code validation passed ({len(code)} chars)")
 
 
@@ -273,12 +273,12 @@ def execute_code(code: str, context: Any) -> None:
     
     # Execute code
     try:
-        if config.DEBUG_MODE:
+        if config.get_debug():
             print(f"[DEBUG] Executing code...")
         
         exec(code, namespace)
         
-        if config.DEBUG_MODE:
+        if config.get_debug():
             print(f"[DEBUG] Execution completed successfully")
     
     except CodeValidationError:
@@ -302,7 +302,7 @@ def execute_code(code: str, context: Any) -> None:
                 if last_frame.filename == '<string>':
                     error_msg = f"Line {last_frame.lineno}: {error_msg}"
         
-        if config.DEBUG_MODE:
+        if config.get_debug():
             print(f"[DEBUG] Execution failed: {error_msg}")
             traceback.print_exc()
         
@@ -396,7 +396,7 @@ def test_executor_security() -> None:
     Test the executor security with various malicious code samples.
     Only runs in debug mode.
     """
-    if not config.DEBUG_MODE:
+    if not config.get_debug():
         return
     
     print("\n" + "=" * 70)

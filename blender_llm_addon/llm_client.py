@@ -18,6 +18,13 @@ class LLMAPIError(Exception):
     pass
 
 
+def _timeout_error(timeout: int) -> LLMAPIError:
+    return LLMAPIError(
+        f"Request timed out (connect/read timeout: {timeout}s). "
+        "Check the API server or increase Timeout in addon Preferences."
+    )
+
+
 # ============================================================================
 # HTTP Client
 # ============================================================================
@@ -35,7 +42,7 @@ except ImportError:
 # System Prompt Management
 # ============================================================================
 
-def load_system_prompt() -> str:
+def load_system_prompt(debug: bool = False) -> str:
     """
     Load the system prompt from prompts/system_prompt.txt
     
@@ -50,7 +57,7 @@ def load_system_prompt() -> str:
         addon_dir = os.path.dirname(os.path.abspath(__file__))
         prompt_path = os.path.join(addon_dir, config.PROMPTS_DIR, config.SYSTEM_PROMPT_FILE)
         
-        if config.DEBUG_MODE:
+        if debug:
             print(f"[DEBUG] Loading system prompt from: {prompt_path}")
         
         with open(prompt_path, 'r', encoding='utf-8') as f:
@@ -111,9 +118,9 @@ def send_to_llm(
         raise LLMAPIError("Custom API endpoint is not configured")
     
     # Load system prompt
-    system_prompt = load_system_prompt()
+    system_prompt = load_system_prompt(debug=api_config.get('debug', False))
     
-    if config.DEBUG_MODE:
+    if api_config.get('debug', False):
         print(f"[DEBUG] API provider: {api_provider}, model: {api_config['model']}")
         print(f"[DEBUG] User prompt: {user_prompt[:100]}...")
     
@@ -169,7 +176,7 @@ def _call_openai_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
     }
     
     try:
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Calling OpenAI API: {api_config['endpoint']}")
             print(f"[DEBUG] Model: {api_config['model']}")
         
@@ -183,7 +190,7 @@ def _call_openai_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
         response.raise_for_status()
         data = response.json()
         
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] OpenAI response status: {response.status_code}")
         
         # Extract generated content
@@ -193,12 +200,12 @@ def _call_openai_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
         content = data['choices'][0]['message']['content']
         
         # Clean and validate response
-        code = _extract_code(content)
+        code = _extract_code(content, debug=api_config.get('debug', False))
         
         return code
     
     except requests.exceptions.Timeout:
-        raise LLMAPIError(f"Request timed out after {api_config['timeout']} seconds")
+        raise _timeout_error(api_config['timeout']) from None
     
     except requests.exceptions.HTTPError as e:
         error_msg = f"OpenAI API error: {e.response.status_code}"
@@ -212,10 +219,6 @@ def _call_openai_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
     
     except requests.exceptions.RequestException as e:
         raise LLMAPIError(f"Network error: {str(e)}")
-    
-    except Exception as e:
-        raise LLMAPIError(f"Unexpected error calling OpenAI API: {str(e)}")
-
 
 # ============================================================================
 # Anthropic API Implementation
@@ -253,7 +256,7 @@ def _call_anthropic_api(system_prompt: str, user_prompt: str, api_config: Dict[s
     }
     
     try:
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Calling Anthropic API: {api_config['endpoint']}")
             print(f"[DEBUG] Model: {api_config['model']}")
         
@@ -267,7 +270,7 @@ def _call_anthropic_api(system_prompt: str, user_prompt: str, api_config: Dict[s
         response.raise_for_status()
         data = response.json()
         
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Anthropic response status: {response.status_code}")
         
         # Extract generated content
@@ -277,12 +280,12 @@ def _call_anthropic_api(system_prompt: str, user_prompt: str, api_config: Dict[s
         content = data['content'][0]['text']
         
         # Clean and validate response
-        code = _extract_code(content)
+        code = _extract_code(content, debug=api_config.get('debug', False))
         
         return code
     
     except requests.exceptions.Timeout:
-        raise LLMAPIError(f"Request timed out after {api_config['timeout']} seconds")
+        raise _timeout_error(api_config['timeout']) from None
     
     except requests.exceptions.HTTPError as e:
         error_msg = f"Anthropic API error: {e.response.status_code}"
@@ -296,10 +299,6 @@ def _call_anthropic_api(system_prompt: str, user_prompt: str, api_config: Dict[s
     
     except requests.exceptions.RequestException as e:
         raise LLMAPIError(f"Network error: {str(e)}")
-    
-    except Exception as e:
-        raise LLMAPIError(f"Unexpected error calling Anthropic API: {str(e)}")
-
 
 # ============================================================================
 # Google Gemini API Implementation
@@ -345,7 +344,7 @@ def _call_gemini_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
     }
     
     try:
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Calling Gemini API: {base_endpoint}")
             print(f"[DEBUG] Model: {model}")
         
@@ -359,7 +358,7 @@ def _call_gemini_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
         response.raise_for_status()
         data = response.json()
         
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Gemini response status: {response.status_code}")
         
         # Extract generated content
@@ -373,12 +372,12 @@ def _call_gemini_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
         content = candidate['content']['parts'][0]['text']
         
         # Clean and validate response
-        code = _extract_code(content)
+        code = _extract_code(content, debug=api_config.get('debug', False))
         
         return code
     
     except requests.exceptions.Timeout:
-        raise LLMAPIError(f"Request timed out after {api_config['timeout']} seconds")
+        raise _timeout_error(api_config['timeout']) from None
     
     except requests.exceptions.HTTPError as e:
         error_msg = f"Gemini API error: {e.response.status_code}"
@@ -392,10 +391,6 @@ def _call_gemini_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
     
     except requests.exceptions.RequestException as e:
         raise LLMAPIError(f"Network error: {str(e)}")
-    
-    except Exception as e:
-        raise LLMAPIError(f"Unexpected error calling Gemini API: {str(e)}")
-
 
 # ============================================================================
 # Custom API Implementation
@@ -436,7 +431,7 @@ def _call_custom_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
     }
     
     try:
-        if config.DEBUG_MODE:
+        if api_config.get('debug', False):
             print(f"[DEBUG] Calling Custom API: {api_config['endpoint']}")
         
         response = requests.post(
@@ -460,24 +455,20 @@ def _call_custom_api(system_prompt: str, user_prompt: str, api_config: Dict[str,
         else:
             raise LLMAPIError("Custom API returned unrecognized response format")
         
-        code = _extract_code(content)
+        code = _extract_code(content, debug=api_config.get('debug', False))
         return code
     
     except requests.exceptions.Timeout:
-        raise LLMAPIError(f"Request timed out after {api_config['timeout']} seconds")
+        raise _timeout_error(api_config['timeout']) from None
     
     except requests.exceptions.RequestException as e:
         raise LLMAPIError(f"Network error: {str(e)}")
-    
-    except Exception as e:
-        raise LLMAPIError(f"Unexpected error calling Custom API: {str(e)}")
-
 
 # ============================================================================
 # Code Extraction and Cleaning
 # ============================================================================
 
-def _extract_code(response_text: str) -> str:
+def _extract_code(response_text: str, debug: bool = False) -> str:
     """
     Extract Python code from LLM response.
     Removes markdown code blocks, explanations, and cleans the output.
@@ -542,7 +533,7 @@ def _extract_code(response_text: str) -> str:
     if not any(keyword in code for keyword in ['import ', 'bpy.', 'def ', 'class ', '=']):
         raise LLMAPIError("Response does not appear to contain valid Python code")
     
-    if config.DEBUG_MODE:
+    if debug:
         print(f"[DEBUG] Extracted code ({len(code)} chars):")
         print(code[:500] + ('...' if len(code) > 500 else ''))
     

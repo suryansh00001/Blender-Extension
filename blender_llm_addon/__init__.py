@@ -18,8 +18,8 @@ bl_info = {
 }
 
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty
-from bpy.types import AddonPreferences
+from bpy.props import StringProperty, BoolProperty, EnumProperty, FloatProperty, IntProperty, CollectionProperty
+from bpy.types import AddonPreferences, PropertyGroup
 
 # Import addon modules
 from . import operators
@@ -30,6 +30,10 @@ from . import config
 # ============================================================================
 # Addon Preferences
 # ============================================================================
+
+class LLMQuickAction(PropertyGroup):
+    prompt: StringProperty(name="Prompt", maxlen=1024)
+
 
 class LLMAddonPreferences(AddonPreferences):
     """Preferences for LLM Assistant addon - stores API keys securely"""
@@ -96,6 +100,37 @@ class LLMAddonPreferences(AddonPreferences):
         description="Model name for custom endpoint",
         default="custom-model",
     )
+
+    temperature: FloatProperty(
+        name="Temperature",
+        description="Sampling temperature (overridden by LLM_TEMPERATURE)",
+        default=config.DEFAULT_TEMPERATURE,
+        min=0.0,
+        max=1.0,
+    )
+
+    max_tokens: IntProperty(
+        name="Max Tokens",
+        description="Maximum response tokens (overridden by LLM_MAX_TOKENS)",
+        default=config.DEFAULT_MAX_TOKENS,
+        min=1,
+    )
+
+    timeout: IntProperty(
+        name="Timeout (seconds)",
+        description="Connection and read-inactivity timeout, not a total time limit (LLM_TIMEOUT overrides)",
+        default=config.DEFAULT_TIMEOUT,
+        min=1,
+    )
+
+    debug: BoolProperty(
+        name="Debug Logging",
+        description="Log request and generated code details (overridden by LLM_DEBUG)",
+        default=False,
+    )
+
+    quick_actions: CollectionProperty(type=LLMQuickAction)
+    quick_actions_initialized: BoolProperty(default=False)
     
     def draw(self, context):
         """Draw the preferences UI"""
@@ -139,11 +174,22 @@ class LLMAddonPreferences(AddonPreferences):
         box.prop(self, "custom_model")
         
         layout.separator()
+
+        box = layout.box()
+        box.label(text="Request Settings:", icon='SETTINGS')
+        box.prop(self, "temperature")
+        box.prop(self, "max_tokens")
+        box.prop(self, "timeout")
+        box.prop(self, "debug")
+        box.label(text="Debug logs can include prompts and generated code", icon='INFO')
+
+        layout.separator()
         
         # Help text
         box = layout.box()
         box.label(text="Note: Settings are saved in Blender preferences", icon='INFO')
-        box.label(text="Environment variables will override these settings if set")
+        box.label(text="Provider fields take precedence over environment variables")
+        box.label(text="Request environment variables override request settings")
 
 
 # List of all modules to register
@@ -156,6 +202,7 @@ modules = (
 def register():
     """Register all addon classes and properties"""
     # Register preferences first
+    bpy.utils.register_class(LLMQuickAction)
     bpy.utils.register_class(LLMAddonPreferences)
     
     # Register all modules
@@ -167,7 +214,26 @@ def register():
         name="Prompt",
         description="Enter your natural language command for Blender",
         default="",
-        maxlen=1024,
+    )
+
+    bpy.types.Scene.llm_quick_action_key = StringProperty(
+        name="Quick Action Key",
+        description="Name used to save or update a quick action",
+        default="",
+    )
+
+    bpy.types.Scene.llm_prompt_draft = StringProperty(
+        name="Expanded Prompt",
+        description="Draft for the expanded prompt editor",
+        default="",
+        options={'SKIP_SAVE'},
+    )
+
+    bpy.types.Scene.llm_quick_action_key_draft = StringProperty(
+        name="Quick Action Key",
+        description="Draft quick action key for the expanded prompt editor",
+        default="",
+        options={'SKIP_SAVE'},
     )
     
     bpy.types.Scene.llm_response = StringProperty(
@@ -203,6 +269,9 @@ def unregister():
     del bpy.types.Scene.llm_api_provider
     del bpy.types.Scene.llm_show_code
     del bpy.types.Scene.llm_response
+    del bpy.types.Scene.llm_quick_action_key_draft
+    del bpy.types.Scene.llm_prompt_draft
+    del bpy.types.Scene.llm_quick_action_key
     del bpy.types.Scene.llm_prompt
     
     # Unregister all modules in reverse order
@@ -211,6 +280,7 @@ def unregister():
     
     # Unregister preferences last
     bpy.utils.unregister_class(LLMAddonPreferences)
+    bpy.utils.unregister_class(LLMQuickAction)
     
     print("Blender LLM Assistant unregistered")
 

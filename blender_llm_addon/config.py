@@ -3,6 +3,7 @@ Configuration management for Blender LLM Assistant
 Handles API keys, model settings, and environment variable overrides.
 Author: Suryansh (https://github.com/suryansh00001)"""
 
+import math
 import os
 from typing import Optional, Dict, Any
 
@@ -79,6 +80,7 @@ ENV_TIMEOUT = 'LLM_TIMEOUT'
 
 # Enable debug logging
 DEBUG_MODE = os.environ.get('LLM_DEBUG', 'false').lower() in ('true', '1', 'yes')
+ENV_DEBUG = 'LLM_DEBUG'
 
 
 # ============================================================================
@@ -229,6 +231,18 @@ def get_api_endpoint(provider: str) -> Optional[str]:
     return API_ENDPOINTS.get(provider)
 
 
+def _request_preference(name: str, default: Any) -> Any:
+    try:
+        import bpy
+    except ImportError:
+        return default
+    context = getattr(bpy, 'context', None)
+    preferences = getattr(context, 'preferences', None)
+    addons = getattr(preferences, 'addons', None)
+    addon = addons.get(__package__) if addons is not None else None
+    return getattr(addon.preferences, name, default) if addon else default
+
+
 def get_temperature() -> float:
     """
     Get temperature setting for LLM requests.
@@ -236,11 +250,16 @@ def get_temperature() -> float:
     Returns:
         Temperature value (0.0 to 1.0)
     """
+    value = os.environ.get(ENV_TEMPERATURE)
+    if value is None:
+        return _request_preference('temperature', DEFAULT_TEMPERATURE)
     try:
-        temp = float(os.environ.get(ENV_TEMPERATURE, DEFAULT_TEMPERATURE))
-        return max(0.0, min(1.0, temp))  # Clamp between 0 and 1
-    except ValueError:
-        return DEFAULT_TEMPERATURE
+        temp = float(value)
+    except ValueError as error:
+        raise ValueError("LLM_TEMPERATURE must be a number") from error
+    if not math.isfinite(temp):
+        raise ValueError("LLM_TEMPERATURE must be a finite number")
+    return max(0.0, min(1.0, temp))
 
 
 def get_max_tokens() -> int:
@@ -250,10 +269,7 @@ def get_max_tokens() -> int:
     Returns:
         Max tokens integer
     """
-    try:
-        return int(os.environ.get(ENV_MAX_TOKENS, DEFAULT_MAX_TOKENS))
-    except ValueError:
-        return DEFAULT_MAX_TOKENS
+    return _positive_integer_setting(ENV_MAX_TOKENS, 'max_tokens', DEFAULT_MAX_TOKENS)
 
 
 def get_timeout() -> int:
@@ -263,10 +279,32 @@ def get_timeout() -> int:
     Returns:
         Timeout value in seconds
     """
+    return _positive_integer_setting(ENV_TIMEOUT, 'timeout', DEFAULT_TIMEOUT)
+
+
+def _positive_integer_setting(env_name: str, preference: str, default: int) -> int:
+    value = os.environ.get(env_name)
+    if value is None:
+        return _request_preference(preference, default)
     try:
-        return int(os.environ.get(ENV_TIMEOUT, DEFAULT_TIMEOUT))
-    except ValueError:
-        return DEFAULT_TIMEOUT
+        result = int(value)
+    except ValueError as error:
+        raise ValueError(f"{env_name} must be a positive integer") from error
+    if result <= 0:
+        raise ValueError(f"{env_name} must be a positive integer")
+    return result
+
+
+def get_debug() -> bool:
+    value = os.environ.get(ENV_DEBUG)
+    if value is None:
+        return _request_preference('debug', False)
+    value = value.strip().lower()
+    if value in ('true', '1', 'yes'):
+        return True
+    if value in ('false', '0', 'no'):
+        return False
+    raise ValueError("LLM_DEBUG must be true or false")
 
 
 def is_api_configured(provider: str) -> bool:
@@ -310,7 +348,7 @@ def get_config_dict(provider: str) -> Dict[str, Any]:
         'temperature': get_temperature(),
         'max_tokens': get_max_tokens(),
         'timeout': get_timeout(),
-        'debug': DEBUG_MODE,
+        'debug': get_debug(),
     }
 
 
@@ -365,7 +403,7 @@ def print_debug_config(provider: str) -> None:
     Args:
         provider: API provider identifier
     """
-    if not DEBUG_MODE:
+    if not get_debug():
         return
     
     config = get_config_dict(provider)

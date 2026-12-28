@@ -123,18 +123,37 @@ Select **Help & Examples** to open usage tips and environment-variable
 configuration in a separate dialog. API preferences remain available from the
 main panel.
 
-Quick Actions preserve your typed prompt and use the same preview setting as
-the main action. **Delete all objects** uses local code instead of an LLM: it
-deletes objects in the current scene without purging orphaned data, and stops
-without deleting anything if any objects are shared with other scenes. The code
-is shown in the response area; the other actions send their examples to the LLM.
+On Blender 5.2 or newer, the **Prompt** box supports multiple lines; use
+Shift+Enter to insert a line break. Use the expand button beside it to edit in
+a larger dialog. The **New Prompt** button below it clears the main prompt and
+key without deleting saved Quick Actions. In the expanded dialog, **New** clears
+its draft key and prompt without deleting saved Quick Actions. **Delete** removes
+the saved action matching the draft key after confirmation; it leaves the draft
+unchanged. **Close** applies the draft to the prompt, while **Cancel** discards
+unsaved edits; generate or save a Quick Action from the bottom row.
+The preview toggle is in the prompt area and the expanded dialog. Older Blender
+versions retain single-line input because their interface API has no multiline
+textbox; versions without customizable dialog buttons use the default footer.
 
-The latest generated code appears in the LLM sidebar whether or not preview mode
-is enabled. Select **Open Full Response** to open a complete copy in a separate
-Text Editor window, leaving your current workspace unchanged. Each opening
-creates a separate text block. Edits there do not change the code used by the
-addon's **Execute** or **Copy** buttons. Enable **Preview Code Before Execution**
-to review the response before running it.
+Choose a Quick Action by key from the dropdown to load its key and prompt into
+the prompt editor. To save the current prompt as a Quick Action, press **+** to
+open the expanded prompt editor, enter a key, and select **Save Prompt as Quick
+Action**. Loading an existing action fills its key in the expanded editor;
+saving with the same key updates that action. Keys are required, are limited to
+80 characters, and are not sent to the LLM. The same prompt can be saved under
+multiple distinct keys. Use **−** to remove an action. Existing prompt-only actions
+receive generated keys on upgrade. Clearing the prompt also clears its key.
+Quick actions and the selected API provider are saved immediately in Blender's configuration
+directory, independently of Blender's automatic preference-saving setting.
+
+Select **Generated Code** in the LLM sidebar to open the complete latest response
+in a separate, resizable Text Editor window with scrolling, leaving your current
+workspace unchanged. The adjacent arrow opens the response actions menu in the
+3D View, where Blender operations can use that context. Each opening creates a
+separate text block; edits there do not change the code used by the addon's
+**Execute** or **Copy** actions. Use **Save Code As** in the Text Editor header
+to save the displayed text, including edits, as a file. Enable **Preview Code
+Before Execution** to review the response before running it.
 
 Use **Copy** to paste plain Python into an editor. Use **Copy for Chat** when
 sharing in a Markdown-aware chat; it adds a code fence so comments and
@@ -185,6 +204,8 @@ indentation remain visible.
 **Common Error Messages:**
 - "Import blocked: os" - This is normal! Security feature blocking unsafe code
 - "Connection timeout" - Check internet connection or try different provider
+- "Request timed out" - Check the API server or increase Timeout in addon
+  preferences. The request is cancelled; no generated code is executed.
 - "Invalid API key" - Verify key is correct and has credits remaining
 
 ---
@@ -231,7 +252,15 @@ This addon is designed with security-first principles:
 
 **API Keys:** Store in Blender preferences or environment variables  
 **Preview Mode:** Review code before execution  
-**Models:** Configurable in `blender_llm_addon/config.py`
+**Models and request settings:** Configure in Blender preferences.
+Provider key, model, and endpoint fields take precedence over their environment
+variables when populated. `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT`,
+and `LLM_DEBUG` override the corresponding request preferences when set.
+Debug logging can include prompts and generated code.
+The timeout applies to connecting and to inactivity while reading a response,
+not the total time a request may take. **Test Configuration** shows the effective
+timeout and debug setting but does not contact the API. To exercise a timeout,
+send an LLM prompt.
 
 **Environment Variables (optional):**
 ```bash

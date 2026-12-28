@@ -12,10 +12,204 @@ from queue import Empty, Queue
 import bpy
 from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator
-from . import llm_client, executor, config
+from . import llm_client, executor, config, settings
 
 
 _active_operator = None
+RESPONSE_TEXT_TAG = "llm_generated_response"
+
+DEFAULT_QUICK_ACTIONS = (
+    "Create a blue cube at origin",
+    "Add camera looking at origin",
+)
+
+
+def _quick_action_preferences(context):
+    addon = context.preferences.addons.get(__package__)
+    return addon.preferences if addon else None
+
+
+def quick_actions(context):
+    saved = settings.get_quick_actions()
+    if saved is not None:
+        return saved
+    prefs = _quick_action_preferences(context)
+    if prefs is None or not prefs.quick_actions_initialized:
+        return settings.legacy_quick_actions(DEFAULT_QUICK_ACTIONS)
+    return settings.legacy_quick_actions(action.prompt for action in prefs.quick_actions)
+
+
+def api_provider(context):
+    return settings.get_provider() or context.scene.llm_api_provider
+
+
+class LLM_OT_SetProvider(Operator):
+    """Select and save the API provider"""
+    bl_idname = "llm.set_provider"
+    bl_label = "Select API Provider"
+    bl_options = {'INTERNAL'}
+
+    provider: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        try:
+            settings.save_provider(self.provider)
+        except settings.SettingsError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        context.scene.llm_api_provider = self.provider
+        self.report({'INFO'}, f"API provider set to {settings.PROVIDERS[self.provider]}")
+        return {'FINISHED'}
+
+
+def _save_quick_action(operator, context, key, prompt):
+    prefs = _quick_action_preferences(context)
+    if prefs is None:
+        operator.report({'ERROR'}, "Enable the addon to save quick actions")
+        return {'CANCELLED'}
+    key = key.strip()
+    if not key:
+        operator.report({'WARNING'}, "Enter a key for the quick action")
+        return {'CANCELLED'}
+    if "\n" in key or "\r" in key or len(key) > settings.MAX_QUICK_ACTION_KEY_LENGTH:
+        operator.report({'WARNING'}, "Quick action keys must be a single line of at most 80 characters")
+        return {'CANCELLED'}
+    prompt = prompt.strip()
+    if not prompt:
+        operator.report({'WARNING'}, "Enter a prompt for the quick action")
+        return {'CANCELLED'}
+    try:
+        actions = quick_actions(context)
+        if actions.get(key) == prompt:
+            operator.report({'INFO'}, "Quick action is unchanged")
+            return {'FINISHED'}
+        updated = key in actions
+        actions[key] = prompt
+        settings.save_quick_actions(actions)
+    except settings.SettingsError as error:
+        operator.report({'ERROR'}, str(error))
+        return {'CANCELLED'}
+    operator.report({'INFO'}, "Quick action updated" if updated else "Quick action added")
+    return {'FINISHED'}
+
+
+class LLM_OT_SavePromptAsQuickAction(Operator):
+    """Save the current prompt as a quick action"""
+    bl_idname = "llm.save_prompt_as_quick_action"
+    bl_label = "Save Prompt as Quick Action"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        return _save_quick_action(
+            self, context, context.scene.llm_quick_action_key, context.scene.llm_prompt
+        )
+
+
+class LLM_OT_SaveExpandedPromptAsQuickAction(Operator):
+    """Save the expanded prompt as a quick action"""
+    bl_idname = "llm.save_expanded_prompt_as_quick_action"
+    bl_label = "Save Prompt as Quick Action"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        scene = context.scene
+        result = _save_quick_action(
+            self, context, scene.llm_quick_action_key_draft, scene.llm_prompt_draft
+        )
+        if result == {'FINISHED'}:
+            scene.llm_quick_action_key = scene.llm_quick_action_key_draft
+            scene.llm_prompt = scene.llm_prompt_draft
+        return result
+
+
+class LLM_OT_LoadQuickAction(Operator):
+    """Load a quick action into the prompt for editing"""
+    bl_idname = "llm.load_quick_action"
+    bl_label = "Load Quick Action"
+    bl_options = {'INTERNAL'}
+
+    key: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        try:
+            actions = quick_actions(context)
+        except settings.SettingsError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        if self.key not in actions:
+            self.report({'WARNING'}, "Quick action no longer exists")
+            return {'CANCELLED'}
+        context.scene.llm_quick_action_key = self.key
+        context.scene.llm_prompt = actions[self.key]
+        self.report({'INFO'}, "Quick action loaded into prompt")
+        return {'FINISHED'}
+
+
+def _remove_quick_action(operator, context, key):
+    if _quick_action_preferences(context) is None:
+        operator.report({'ERROR'}, "Enable the addon to save quick actions")
+        return {'CANCELLED'}
+    try:
+        actions = quick_actions(context)
+        if key not in actions:
+            operator.report({'WARNING'}, "Quick action no longer exists")
+            return {'CANCELLED'}
+        del actions[key]
+        settings.save_quick_actions(actions)
+    except settings.SettingsError as error:
+        operator.report({'ERROR'}, str(error))
+        return {'CANCELLED'}
+    operator.report({'INFO'}, "Quick action removed")
+    return {'FINISHED'}
+
+
+class LLM_OT_RemoveQuickAction(Operator):
+    """Remove a saved quick action"""
+    bl_idname = "llm.remove_quick_action"
+    bl_label = "Remove Quick Action"
+    bl_options = {'INTERNAL'}
+
+    key: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        return _remove_quick_action(self, context, self.key)
+
+
+class LLM_OT_RemoveExpandedQuickAction(Operator):
+    """Delete the Quick Action identified by the expanded editor's key"""
+    bl_idname = "llm.remove_expanded_quick_action"
+    bl_label = "Delete Quick Action"
+    bl_options = {'INTERNAL'}
+
+    key: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def invoke(self, context, event):
+        self.key = context.scene.llm_quick_action_key_draft.strip()
+        if not self.key:
+            self.report({'WARNING'}, "Enter a quick action key to delete")
+            return {'CANCELLED'}
+        if _quick_action_preferences(context) is None:
+            self.report({'ERROR'}, "Enable the addon to save quick actions")
+            return {'CANCELLED'}
+        try:
+            if self.key not in quick_actions(context):
+                self.report({'WARNING'}, "Quick action does not exist")
+                return {'CANCELLED'}
+        except settings.SettingsError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        if bpy.app.version >= (4, 5, 0):
+            return context.window_manager.invoke_props_dialog(
+                self, width=500, confirm_text="Delete"
+            )
+        return context.window_manager.invoke_props_dialog(self, width=500)
+
+    def draw(self, context):
+        self.layout.label(text="Delete this saved Quick Action?", icon='ERROR')
+        self.layout.label(text=self.key)
+
+    def execute(self, context):
+        return _remove_quick_action(self, context, self.key)
 
 
 def _generate_code(results, prompt, provider, api_config):
@@ -27,6 +221,8 @@ def _generate_code(results, prompt, provider, api_config):
         if not isinstance(code, str) or not code.strip():
             raise llm_client.LLMAPIError("LLM returned empty code")
         results.put((code, None))
+    except llm_client.LLMAPIError as error:
+        results.put((None, str(error)))
     except Exception as error:
         traceback.print_exc()
         results.put((None, str(error)))
@@ -118,7 +314,7 @@ class LLM_OT_SendPrompt(Operator):
             return {'CANCELLED'}
 
         try:
-            provider = scene.llm_api_provider
+            provider = api_provider(context)
             if not config.is_api_configured(provider):
                 self.report({'ERROR'}, "API key not configured. Check the system console.")
                 config.print_config_instructions(provider)
@@ -126,6 +322,9 @@ class LLM_OT_SendPrompt(Operator):
 
             # Preferences are Blender data: snapshot them before starting the worker.
             api_config = config.get_config_dict(provider)
+            if api_config.get('debug', False):
+                print(f"[DEBUG] Request provider: {provider}; "
+                      f"connect/read timeout: {api_config['timeout']} seconds")
             self._scene = scene
             self._show_code = scene.llm_show_code
             self._results = Queue()
@@ -140,6 +339,10 @@ class LLM_OT_SendPrompt(Operator):
                 args=(self._results, prompt, provider, api_config),
                 daemon=True,
             ).start()
+        except settings.SettingsError as error:
+            self.cancel(context)
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         except Exception as error:
             self.cancel(context)
             traceback.print_exc()
@@ -148,6 +351,25 @@ class LLM_OT_SendPrompt(Operator):
 
         self.report({'INFO'}, "Waiting for LLM... Navigate normally; Escape cancels")
         return {'RUNNING_MODAL'}
+
+
+class LLM_OT_SendExpandedPrompt(Operator):
+    """Save the expanded prompt and start generation"""
+    bl_idname = "llm.send_expanded_prompt"
+    bl_label = "Generate & Execute"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        context.scene.llm_prompt = context.scene.llm_prompt_draft
+        context.scene.llm_quick_action_key = context.scene.llm_quick_action_key_draft
+        try:
+            result = bpy.ops.llm.send_prompt('INVOKE_DEFAULT')
+        except RuntimeError as error:
+            self.report({'ERROR'}, f"Could not start LLM request: {error}")
+            return {'CANCELLED'}
+        if 'RUNNING_MODAL' in result or 'FINISHED' in result:
+            return {'FINISHED'}
+        return result
 
 
 class LLM_OT_ExecuteCode(Operator):
@@ -168,39 +390,27 @@ class LLM_OT_ExecuteCode(Operator):
         return _execute_code(self, context, code)
 
 
-class LLM_OT_DeleteAllObjects(Operator):
-    """Delete objects in the current scene without purging other data"""
-    bl_idname = "llm.delete_all_objects"
-    bl_label = "Delete all objects"
-    bl_description = "Delete current-scene objects locally; shared objects prevent deletion"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        if _active_operator is not None:
-            self.report({'WARNING'}, "Wait for the current request or cancel it first")
-            return {'CANCELLED'}
-        code = (
-            "import bpy\n"
-            "objects = list(bpy.context.scene.objects)\n"
-            "if any(len(obj.users_scene) > 1 for obj in objects):\n"
-            "    raise RuntimeError('Objects shared with other scenes cannot be deleted')\n"
-            "for obj in objects:\n"
-            "    bpy.data.objects.remove(obj, do_unlink=True)\n"
-        )
-        context.scene.llm_response = code
-        if context.scene.llm_show_code:
-            self.report({'INFO'}, "Deletion code ready. Review it and click Execute.")
-            return {'FINISHED'}
-        return _execute_code(self, context, code)
-
-
 class LLM_OT_ClearPrompt(Operator):
     bl_idname = "llm.clear_prompt"
-    bl_label = "Clear"
+    bl_label = "New Prompt"
+    bl_description = "Clear the prompt and quick action key"
     bl_options = {'INTERNAL'}
 
     def execute(self, context):
         context.scene.llm_prompt = ""
+        context.scene.llm_quick_action_key = ""
+        return {'FINISHED'}
+
+
+class LLM_OT_NewExpandedPrompt(Operator):
+    """Clear the expanded prompt and quick action key drafts"""
+    bl_idname = "llm.new_expanded_prompt"
+    bl_label = "New"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        context.scene.llm_prompt_draft = ""
+        context.scene.llm_quick_action_key_draft = ""
         return {'FINISHED'}
 
 
@@ -270,11 +480,14 @@ class LLM_OT_OpenResponse(Operator):
             self.report({'ERROR'}, "Could not find a separate editor for the response")
             return {'CANCELLED'}
 
-        text = bpy.data.texts.new("LLM Response")
+        text = bpy.data.texts.new("LLM Response.py")
+        text[RESPONSE_TEXT_TAG] = True
         text.write(code)
+        text.cursor_set(0, character=0)
         area = screen.areas[0]
         area.type = 'TEXT_EDITOR'
         area.spaces.active.text = text
+        area.spaces.active.top = 0
         return {'FINISHED'}
 
 
@@ -283,20 +496,41 @@ class LLM_OT_TestConfig(Operator):
     bl_label = "Test Configuration"
 
     def execute(self, context):
-        provider = context.scene.llm_api_provider
-        if config.is_api_configured(provider):
-            self.report({'INFO'}, f"{provider} API is configured")
-        else:
+        try:
+            provider = api_provider(context)
+        except settings.SettingsError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        if not config.is_api_configured(provider):
             self.report({'ERROR'}, f"{provider} API is not configured; check the console")
             config.print_config_instructions(provider)
+            return {'CANCELLED'}
+        try:
+            request_settings = config.get_config_dict(provider)
+        except ValueError as error:
+            self.report({'ERROR'}, f"Invalid configuration: {error}")
+            return {'CANCELLED'}
+        debug = "on" if request_settings['debug'] else "off"
+        message = (f"{provider} configured; timeout {request_settings['timeout']}s; "
+                   f"debug {debug}; no request sent")
+        if request_settings['debug']:
+            print(f"[DEBUG] {message}")
+        self.report({'INFO'}, message)
         return {'FINISHED'}
 
 
 classes = (
+    LLM_OT_SetProvider,
+    LLM_OT_SavePromptAsQuickAction,
+    LLM_OT_SaveExpandedPromptAsQuickAction,
+    LLM_OT_LoadQuickAction,
+    LLM_OT_RemoveQuickAction,
+    LLM_OT_RemoveExpandedQuickAction,
     LLM_OT_SendPrompt,
+    LLM_OT_SendExpandedPrompt,
     LLM_OT_ExecuteCode,
-    LLM_OT_DeleteAllObjects,
     LLM_OT_ClearPrompt,
+    LLM_OT_NewExpandedPrompt,
     LLM_OT_ClearResponse,
     LLM_OT_CopyCode,
     LLM_OT_OpenResponse,
